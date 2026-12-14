@@ -1,0 +1,7 @@
+interface:
+  display_name: "Stopwatch · 一次性唤醒"
+  short_description: "在倒计时结束或后台命令退出时，向原 Codex 会话投递一次回调"
+  default_prompt: "使用 $stopwatch 在指定时间后或命令结束时唤醒当前会话。"
+
+policy:
+  allow_implicit_invocation: true

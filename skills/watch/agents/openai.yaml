@@ -1,0 +1,7 @@
+interface:
+  display_name: "Watch · 任务进度自检"
+  short_description: "在多步骤任务中对照初始预估与实际进展，及时调整执行方法"
+  default_prompt: "使用 $watch 在执行当前任务时内部检查进度，遇到停滞时调整方法。"
+
+policy:
+  allow_implicit_invocation: true
