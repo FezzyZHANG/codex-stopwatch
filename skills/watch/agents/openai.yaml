@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 interface:
   display_name: "Watch · 任务进度自检"
   short_description: "在多步骤任务中对照初始预估与实际进展，及时调整执行方法"

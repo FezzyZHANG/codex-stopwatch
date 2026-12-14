@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """One-shot local timers and process completion notices for a loaded Codex thread."""
 
 import argparse

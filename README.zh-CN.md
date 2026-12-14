@@ -1,6 +1,6 @@
 # Codex Stopwatch
 
-[English](README.md) · [Apache-2.0](LICENSE)
+[English](README.md) · [GPL-3.0-or-later](LICENSE)
 
 让耗时命令在后台运行，完成后回到原来的 Codex 会话。等待期间由独立的 Python 进程负责计时或等待命令退出，不需要模型轮询。
 
@@ -35,3 +35,7 @@
 - 队列中只有固定通知和任务 ID。命令继承环境，状态、后续指令及无大小上限的日志保存在 `~/.codex/stopwatch/<线程>/<任务>/`。避免传入敏感信息，对命令输出按不可信数据处理。
 
 [测试方法](README.md#tests) · [相关社区项目](README.md#related-work)
+
+## 许可证
+
+本版本的代码、技能说明和测试采用 [GNU 通用公共许可证](LICENSE) 第 3 版，或由你选择自由软件基金会发布的任何后续版本（`GPL-3.0-or-later`）。

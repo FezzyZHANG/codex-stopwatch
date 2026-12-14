@@ -7,6 +7,8 @@ description: >
   routine progress checks, short in-turn waits, recurring tasks and calendar reminders.
 ---
 
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+
 # Stopwatch v1.1
 
 Use for an authorized one-shot continuation on this Mac while Codex stays running.

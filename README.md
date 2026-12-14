@@ -1,6 +1,6 @@
 # Codex Stopwatch
 
-[中文说明](README.zh-CN.md) · [Apache-2.0](LICENSE) · [v1.1.0](https://github.com/FezzyZHANG/codex-stopwatch/releases/tag/v1.1.0)
+[中文说明](README.zh-CN.md) · [GPL-3.0-or-later](LICENSE) · [v1.1.1](https://github.com/FezzyZHANG/codex-stopwatch/releases/tag/v1.1.1)
 
 Run a command in the background and bring its result back to the same local Codex conversation. The model can finish its turn while a Python process waits. No model polling or extra always-on service is needed.
 
@@ -21,7 +21,7 @@ Watch also compares elapsed time and progress with the original estimate. Early 
 Tested on macOS with Codex Desktop 26.1209.41427 and bundled CLI 0.177.4. Requires Python 3.9+, a writable local home, a current `CODEX_THREAD_ID`, and a CLI that supports `codex queue`. The worker uses `CODEX_APP_RUNTIME_CLI_PATH` when provided, otherwise `codex` on PATH. The implementation uses POSIX process groups, file locks and FIFOs.
 
 ```sh
-git clone --branch v1.1.0 --depth 1 https://github.com/FezzyZHANG/codex-stopwatch.git
+git clone --branch v1.1.1 --depth 1 https://github.com/FezzyZHANG/codex-stopwatch.git
 cd codex-stopwatch
 ```
 
@@ -85,3 +85,7 @@ The first uses a fake queue to exercise timers, command failures, cancellation a
 ## Related work
 
 [Codex Callback](https://github.com/LawrentChen/codex_callback) and [Codex Long Jobs](https://github.com/zycdev/codex-long-jobs) informed the design. See the [App Server protocol](https://developers.openai.com/codex/app-server) and [background callback discussion](https://github.com/openai/codex/issues/33542). This is an independent community project.
+
+## License
+
+The code, skill instructions and tests in this release are licensed under the [GNU General Public License](LICENSE), either version 3 or, at your option, any later version published by the Free Software Foundation (`GPL-3.0-or-later`).
