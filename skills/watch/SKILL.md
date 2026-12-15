@@ -11,7 +11,7 @@ description: >
 
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
-# Watch 2.1
+# Watch 2.2.0
 
 Apply alongside the task's own workflow. Honor explicit `$watch` requests. For a simple question or trivial action without an explicit request, skip timing entirely.
 

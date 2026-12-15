@@ -219,7 +219,7 @@ def _queue_rpc(executable, timeout):
     try:
         rpc(
             "initialize",
-            clientInfo={"name": "stopwatch", "version": "2.0"},
+            clientInfo={"name": "stopwatch", "version": "2.2.0"},
             capabilities={"experimentalApi": True},
         )
         p.stdin.write(b'{"method":"initialized","params":{}}\n')

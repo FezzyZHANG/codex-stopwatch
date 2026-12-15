@@ -9,7 +9,7 @@ description: >
 
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
-# Stopwatch 2.1
+# Stopwatch 2.2.0
 
 Use for an authorized one-shot continuation. Keep Codex running. The
 notifier requires Codex CLI 0.166.0 or later and always sends one
