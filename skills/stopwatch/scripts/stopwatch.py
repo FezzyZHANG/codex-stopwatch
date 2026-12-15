@@ -234,6 +234,8 @@ def inspect_job(thread, key, cancel=False, detail=False, show_then=False):
             "delivery_at",
             "queue_id",
             "queue_exit",
+            "resume_requested",
+            "active_writer",
             "warning",
             "queue_error",
             "claimed_at",

@@ -15,10 +15,11 @@ assert not any(k in os.environ for k in ("TEST_PRIVATE", "OPENAI_API_KEY", "CODE
 entry = home / "stub-event.json"
 
 if sys.argv[1] == "queue":
-    assert len(sys.argv) == 6 and sys.argv[2] == "--thread" and sys.argv[4] == "--message"
+    assert len(sys.argv) == 7 and sys.argv[2:4] == ["--resume", "--thread"]
+    assert sys.argv[5] == "--message"
     key = str(uuid.uuid4())
-    entry.write_text(json.dumps([key, sys.argv[3], sys.argv[5]]))
-    print("Queued message", key)
+    entry.write_text(json.dumps([key, sys.argv[4], sys.argv[6]]))
+    print(f"Queued message {key} for thread {sys.argv[4]}.")
 else:
     assert sys.argv[1:] == ["app-server", "--stdio"]
     key, thread, message = json.loads(entry.read_text())

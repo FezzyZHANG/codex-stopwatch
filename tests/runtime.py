@@ -251,6 +251,60 @@ call(host, "wait", quiet)
 assert len(events()) == 4 and quiet in events()[-1]
 print("PASS rejected malformed IDs, wrong threads, modified proofs, links and extra arguments")
 
+# Verify one actual notifier invocation per proof, including CLI failure paths.
+thread = env["CODEX_THREAD_ID"]
+other = str(uuid.uuid4())
+qid = str(uuid.uuid4())
+receipt = f"Queued message {qid} for thread {thread}."
+conflict = (
+    f"Warning: message was queued, but could not resume thread {thread}: "
+    f"thread/resume failed: thread {thread} already has an active writer (code -32600)"
+)
+
+
+def verify_send(
+    stdout=receipt, stderr=conflict, *, writer=False, warning=True, delivery="queued", **extra
+):
+    before = len(events())
+    proc, job, _ = start("after", "0.01s")
+    assert finish(proc)["state"] == "succeeded"
+    replies = call(
+        host, "wait", job, QUEUE_STDOUT=stdout, QUEUE_STDERR=stderr,
+        fail=delivery != "queued", **extra
+    )
+    assert len(replies) == 1
+    detail = status(job)
+    if writer:
+        assert detail["queue_id"] == qid
+    for record in [*replies, detail]:
+        assert record["delivery"] == delivery and record["resume_requested"] is True
+        assert record.get("active_writer", False) is writer, record
+        if warning is not None:
+            assert record["warning"] is warning, record
+    if delivery != "queued":
+        call(host, "wait", job, fail=True)
+    assert len(events()) == before + 1
+
+
+verify_send(stderr="", warning=False)
+verify_send(stdout=receipt + "\r\n", stderr=conflict + "\r\n", writer=True, warning=False)
+verify_send(stderr=conflict + "\nWarning: a separate problem", writer=True)
+verify_send(stdout="")
+verify_send(stdout=receipt.replace(thread, other))
+verify_send(stdout=receipt.replace(qid, "-" * 36))
+verify_send(stdout=receipt + " extra")
+verify_send(stdout=receipt + "\n" + receipt)
+verify_send(stderr=conflict.replace(thread, other, 1))
+verify_send(stderr=conflict.replace(f"thread {thread} already", f"thread {other} already"))
+verify_send(stderr=conflict.replace("-32600", "-32601"))
+verify_send(stderr="extra " + conflict)
+verify_send(stderr=conflict + " extra")
+verify_send(FAIL="1", delivery="uncertain")
+verify_send(stderr="unexpected argument '--resume'", FAIL="2", delivery="uncertain")
+verify_send(QUEUE_ERROR="timeout", warning=None, delivery="uncertain")
+verify_send(QUEUE_ERROR="spawn", warning=None, delivery="failed")
+print("PASS single queue --resume, exact writer conflict, other warnings and no retries")
+
 if os.name == "posix":
     # Exercise real POSIX subprocess and stdio paths with a local CLI fixture.
     # No Codex installation, credentials or network access are required.

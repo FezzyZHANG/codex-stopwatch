@@ -54,6 +54,8 @@ def public(s):
                 "withdrawal",
                 "queue_exit",
                 "queue_error",
+                "resume_requested",
+                "active_writer",
                 "warning",
             )
             if k in s

@@ -71,10 +71,18 @@ class CodexCLI:
 
     def send(self, key):
         """Send a fixed callback, returning delivery metadata without command output."""
-        details = {}
+        details = {"resume_requested": True}
         try:
             r = sp.run(
-                [self.executable, "queue", "--thread", self.thread, "--message", callback(key)],
+                [
+                    self.executable,
+                    "queue",
+                    "--resume",
+                    "--thread",
+                    self.thread,
+                    "--message",
+                    callback(key),
+                ],
                 cwd=CLI_CWD,
                 env=_environment(),
                 stdin=sp.DEVNULL,
@@ -85,9 +93,28 @@ class CodexCLI:
             )
             delivery = "queued" if r.returncode == 0 else "uncertain"
             details.update(queue_exit=r.returncode, warning=bool(r.stderr))
-            match = re.search(rb"Queued message ([0-9a-f-]{36})", r.stdout)
+            # Correlate the CLI's receipt with this thread before trusting its
+            # queue ID or classifying a resume conflict. Never forward raw stderr.
+            receipts = [line for line in r.stdout.splitlines() if line.startswith(b"Queued message ")]
+            if r.returncode != 0 or len(receipts) != 1:
+                return dict(delivery=delivery, **details)
+            match = re.fullmatch(
+                rb"Queued message ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}) for thread "
+                + re.escape(self.thread.encode())
+                + rb"\.",
+                receipts[0],
+            )
             if match:
                 details["queue_id"] = match[1].decode()
+                expected = (
+                    f"Warning: message was queued, but could not resume thread {self.thread}: "
+                    f"thread/resume failed: thread {self.thread} already has an active writer "
+                    "(code -32600)"
+                ).encode()
+                lines = r.stderr.splitlines()
+                if expected in lines:
+                    details["active_writer"] = True
+                    details["warning"] = any(line.strip() and line != expected for line in lines)
         except (OSError, sp.TimeoutExpired) as exc:
             delivery = "uncertain" if isinstance(exc, sp.TimeoutExpired) else "failed"
             details["queue_error"] = type(exc).__name__

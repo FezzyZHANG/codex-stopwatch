@@ -1,7 +1,7 @@
 ---
 name: stopwatch
 description: >
-  Wake the same loaded local Codex conversation once after a delay or a sandboxed
+  Wake the same local Codex conversation once after a delay or a sandboxed
   background command. Use for deferred continuation, stopwatch status, cancellation,
   early pickup with watch, and [stopwatch:...] completion events. Skip routine progress
   checks, short in-turn waits, recurring tasks and calendar reminders.
@@ -11,9 +11,16 @@ description: >
 
 # Stopwatch 2.1
 
-Use for an authorized one-shot continuation. Keep Codex running and the
-original thread loaded. Delivery can be late or unavailable. Skip launch for
-management and callbacks. Choose the launch path **before** starting a job.
+Use for an authorized one-shot continuation. Keep Codex running. The
+notifier requires Codex CLI 0.166.0 or later and always sends one
+`queue --resume` request without probing or retrying. Keep the original
+thread loaded for best reliability. Delivery can be late or unavailable.
+A matching successful receipt with `active_writer=true` means another
+writer held the thread. This expected warning alone sets `warning=false`.
+Other warnings remain visible. Queue acceptance never proves consumption.
+An unloaded thread needs a working local daemon to resume. Closing Codex
+can stop the terminals. Do not promise delivery after exit.
+Skip launch for management and callbacks. Choose the launch path **before** starting a job.
 
 ## Launch contract
 
