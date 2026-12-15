@@ -32,6 +32,17 @@ Timer  ├──────── after 4h ────────┤── --
 
 “Use `$stopwatch after 4h` to check the staging deployment once.” When the timer expires, Stopwatch calls `codex queue --resume` once. If the thread is unloaded, the local daemon can try to reopen it. For a daily check, use Codex Automations.
 
+## 4. Pause a refactor before your usage limit, then pick up after reset
+
+```text
+Agent  ├ Save progress ┤......... idle ..........┬─ Resume refactor ──┤
+Timer                  ├────── after 125m ───────┘
+```
+
+“My 5-hour window resets in two hours. List the modules we’ve migrated and the tests still failing. Set `$stopwatch after 125m` and end this turn. When you return, start with the first failing test.”
+
+You choose the delay while you still have quota. Here, 125 minutes leaves a five-minute buffer. Stopwatch queues one notice. It does not monitor usage or retry if the limit still applies.
+
 *Illustrative timelines, not to scale.* Keep Codex running. The timer and notifier must survive the wait, and restoring a thread requires a working local daemon. Queue acceptance does not guarantee a follow-up turn. [Delivery and recovery](#delivery-and-recovery) · [Cancel a job](#manage-a-job)
 
 ## Execution and permissions
