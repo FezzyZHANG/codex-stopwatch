@@ -2,40 +2,37 @@
 
 [中文说明](README.zh-CN.md) · [Install](#install) · [Configuration](CONFIGURATION.md) · [Releases](https://github.com/FezzyZHANG/codex-stopwatch/releases) · [GPL-3.0-or-later](LICENSE)
 
-**Run the tests. Walk away. Let Codex pick up the failures in the same conversation.**
+> **Wish Codex background tasks could pick up where you left off? Try Stopwatch!**
 
-> Use `$stopwatch run -- npm test` and finish this turn. When the suite exits, check the log against the changes we just made. Tell me which test failed first and why.
-
-Stopwatch connects a one-time event to the work you were doing in local Codex. The original thread already has your diff, decisions and constraints. A local process waits for the command to exit or the timer to expire. The model spends no turns asking “is it done yet?” and you don't need to come back to ask.
-
-**Still working? Watch can pick up both results in the same turn.**
+## 1. Run the full suite. Come back to a diagnosis.
 
 ```text
-Agent  ├─────────── Active turn ────────────┬── Analyze C + D ──┤
-C      ├───── 10s ─────┤────── queued ──────┤
-D      ├───────── 15s ─────────┤── queued ──┘
+Agent  ├─ Start ──┤............ idle ............┬─ Find the failure ─┤
+Tests  ├────── npm test · 2h ───────┤── queued ──┘
 ```
 
-In a local test, C failed after 10 seconds and D after 15. Both notices waited in the queue. At the next checkpoint, Watch collected both results and withdrew the notices within that same turn.
+“Use `$stopwatch run -- npm test` and end this turn. When the tests finish, check the first failure against the patch we just wrote.” The terminal keeps running without model polling. When Codex reads the notice, it can investigate in the same chat without another prompt from you.
 
-**Already finished the turn? The same conversation can continue later.**
+## 2. Run two jobs in parallel. Review both in this turn.
 
 ```text
-Agent  ├── Turn 1 ──┤........ idle .........┬─ Turn 2: analyze ─┤
-C      ├───── 10s ─────┤────── queued ──────┘
+Agent  ├───────── Review the migration ──────────┬─ Compare A and B ──┤
+A      ├─ Build · 1h ─┤───────── queued ─────────┤
+B      ├── Integration tests · 2h ───┤─ queued ──┘
 ```
 
-The terminal keeps running while the model is idle. When Codex consumes the notice, it can inspect the failure in the original working directory. The dotted span varies with queue timing.
+If Codex is still working when both jobs finish, **Watch** can claim both results at the next progress check and withdraw their pending notices. The review continues without waiting for two follow-up turns.
 
-A native background terminal runs commands in parallel. The native queue delivers a message. Stopwatch links the two with a job ID and a verifiable completion signal. For a recurring check such as a nightly build review, use Codex Automations.
+## 3. Check back in four hours, even if the thread needs to reload
 
-## Try it in chat
+```text
+Agent  ├─ Start ──┤...... thread unloaded .......┬─ Check deployment ─┤
+Timer  ├──────── after 4h ────────┤── --resume ──┘
+```
 
-- **Wait once.** “Use `$stopwatch after 5m`. When the timer fires, check the staging deployment once and summarize any errors.”
-- **Keep working.** “Use `$stopwatch run -- pytest -q`. While it runs, review the migration. Use the test failures to check your conclusions.”
-- **Change plans.** “Use `$stopwatch status` to find the job, then `$stopwatch cancel JOB_ID`.” Cancellation stops the managed process tree and suppresses an unfinished job's notice. It cannot retract a notice already sent.
+“Use `$stopwatch after 4h` to check the staging deployment once.” When the timer expires, Stopwatch calls `codex queue --resume` once. If the thread is unloaded, the local daemon can try to reopen it. For a daily check, use Codex Automations.
 
-**Keep Codex running and the thread loaded for best results.** Closing the app may stop the terminals. See [delivery and recovery](#delivery-and-recovery) before relying on a callback.
+*Illustrative timelines, not to scale.* Keep Codex running. The timer and notifier must survive the wait, and restoring a thread requires a working local daemon. Queue acceptance does not guarantee a follow-up turn. [Delivery and recovery](#delivery-and-recovery) · [Cancel a job](#manage-a-job)
 
 ## Execution and permissions
 
@@ -47,6 +44,8 @@ flowchart LR
     D --> E["Watch picks up during work"]
     D --> F["Codex starts a follow-up turn"]
 ```
+
+The native background terminal runs the command. The queue carries the notice. Stopwatch ties them to the original conversation with a job ID and a verifiable completion signal.
 
 If your build prints a thousand lines, the queue still gets a fixed message beginning with `[stopwatch:JOB_ID]`. It carries no command output or follow-up hint. Codex uses the job ID to inspect the exit code and relevant log lines in the sandbox. A lock guards the claim so a duplicate callback cannot claim the job again.
 
@@ -160,6 +159,8 @@ python3 -I -S -B "${CODEX_HOME:-$HOME/.codex}/skills/stopwatch/scripts/notice.py
 ```
 
 ### Manage a job
+
+In chat, use `$stopwatch status` to find the job, then `$stopwatch cancel JOB_ID` to request cancellation.
 
 | Entry point | Operation | Effect |
 | --- | --- | --- |
