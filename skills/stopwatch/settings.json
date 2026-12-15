@@ -1,0 +1,12 @@
+{
+  "workspace_directory": ".stopwatch",
+  "log_limit_bytes": 1048576,
+  "followup_limit_bytes": 1024,
+  "command_poll_ms": 200,
+  "timer_poll_ms": 500,
+  "notice_poll_ms": 250,
+  "queue_timeout_seconds": 30,
+  "rpc_timeout_seconds": 6,
+  "queue_page_size": 50,
+  "omit_environment": []
+}

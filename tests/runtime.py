@@ -1,137 +1,277 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+"""Test the real runner and one-shot commitment protocol using a fake queue."""
+
 import concurrent.futures
 import json
 import os
-import subprocess
+import re
+import shutil
+import subprocess as sp
 import sys
 import tempfile
 import time
 import uuid
 from pathlib import Path
 
+from isolated import install, isolated_env
+
 tmp = tempfile.TemporaryDirectory(prefix="sw-")
 root = Path(tmp.name)
-print(root, flush=True)
-cli = root / "codex"
-cli.write_text("""#!/usr/bin/env python3
-import json,sys,os,time
-assert sys.argv[1:4]==['queue','--thread',os.environ['CODEX_THREAD_ID']]
-assert len(sys.argv)==6 and sys.argv[4]=='--message'
-assert 'SECRET' not in sys.argv[5]
-with open(os.environ['HOME']+'/events','a') as f: print(json.dumps(sys.argv[1:]),file=f)
-print('Queued message 00000000-0000-0000-0000-000000000000 for thread')
-sys.exit(int(os.environ.get('FAIL',0)))
-""")
-cli.chmod(0o700)
+home, project = root / "client", root / "project"
+project.mkdir()
+scripts = install(home)
 env = {
-    "PATH": os.environ["PATH"],
-    "HOME": str(root),
-    "CODEX_HOME": str(root),
-    "CODEX_APP_RUNTIME_CLI_PATH": str(cli),
+    **isolated_env(home),
     "CODEX_THREAD_ID": str(uuid.uuid4()),
+    "TEST_PRIVATE": "DUMMY",
+    "OPENAI_API_KEY": "DUMMY",
+    "NODE_OPTIONS": "DUMMY",
+    "PYTHONPATH": "DUMMY",
+    "CODEX_APP_RUNTIME_CLI_PATH": str(project / "codex.exe"),
 }
-path = Path(__file__).resolve().parents[1] / "skills/stopwatch/scripts/stopwatch.py"
+python = [sys.executable, "-I", "-S", "-B"]
+runner = python + [str(scripts / "stopwatch.py")]
+host = python + [str(Path(__file__).resolve().with_name("fake_notice.py"))]
+real_host = python + [str(scripts / "notice.py")]
 
 
-def sw(*a, fail=False, **kw):
-    r = subprocess.run(
-        [sys.executable, str(path), *a],
-        check=False,
+def call(entry, *args, fail=False, **extra):
+    result = sp.run(
+        [*entry, *args],
+        cwd=project,
+        env={**env, **extra},
         capture_output=True,
-        text=True,
-        env={**env, **kw},
-        timeout=4,
+        encoding="utf-8",
+        timeout=12,
     )
-    assert bool(r.returncode) == fail, (a, r)
-    return json.loads(r.stdout) if not fail and r.stdout and a != ("status",) else r.stdout
+    assert bool(result.returncode) == fail, (args, result)
+    if fail:
+        assert "Traceback" not in result.stderr, result.stderr
+    return [json.loads(x) for x in result.stdout.splitlines()]
 
 
-def status(i):
-    return sw("status", i)
+def status(key, *extra):
+    return call(runner, "status", key, *extra)[0]
 
 
-def start(*a, **kw):
-    return sw(*a, **kw)["id"]
+def start(*args):
+    p = sp.Popen(
+        [*runner, *args], cwd=project, env=env, stdout=sp.PIPE, stderr=sp.PIPE, encoding="utf-8"
+    )
+    first = p.stdout.readline()
+    assert first, p.stderr.read()
+    receipt = json.loads(first)
+    assert re.fullmatch("[0-9a-f]{32}", receipt["id"])
+    return p, receipt["id"], Path(receipt["state_file"]).parent
 
 
-def done(i):
-    for _ in range(40):
-        s = status(i)
-        if s["delivery"] not in ("pending", "sending"):
-            return s
-        time.sleep(0.05)
-    raise AssertionError(s)
+def finish(p):
+    out, err = p.communicate(timeout=12)
+    assert p.returncode == 0, (out, err)
+    return json.loads(out)
 
 
-t = start("after", "0.5s", "--then", "SECRET")
-assert status(t)["state"] == "running"
-s = done(t)
-assert s["delivery"] == "queued"
-with concurrent.futures.ThreadPoolExecutor(2) as pool:
+def race(*args):
+    def submit(_):
+        return sp.run([*host, *args], cwd=project, env=env, capture_output=True, timeout=12)
 
-    def claim(_):
-        return subprocess.run(
-            [sys.executable, str(path), "status", t, "--claim"],
-            check=False,
-            capture_output=True,
-            env=env,
-        ).returncode
+    with concurrent.futures.ThreadPoolExecutor(3) as pool:
+        results = list(pool.map(submit, range(3)))
+    assert sorted(r.returncode for r in results) == [0, 1, 1], results
+    assert all(b"Traceback" not in r.stderr for r in results), results
 
-    assert sorted(pool.map(claim, [1, 2])) == [0, 1]
-sw("cancel", t, fail=True)
-sw("status", t, CODEX_THREAD_ID=str(uuid.uuid4()), fail=True)
-sw("status", "../etc", fail=True)
-sw("after", "0", fail=True)
-sw("run", "--", fail=True)
-sw("after", "1s", CODEX_THREAD_ID="", fail=True)
-i = start(
+
+def events():
+    return (home / "events").read_text(encoding="utf-8").splitlines()
+
+
+p, key, d = start("after", "1.4s", "--then", 'PRIVATE 测试 "引号" 🍵')
+assert status(key)["state"] == "running"
+assert "then" not in status(key)
+assert (d / "signal").stat().st_size == 0
+assert not (home / "events").exists()
+race("wait", key)
+assert finish(p)["state"] == "succeeded"
+assert status(key, "--show-then")["then"] == 'PRIVATE 测试 "引号" 🍵'
+assert status(key)["delivery"] == "queued"
+assert len(events()) == 1 and "PRIVATE" not in events()[0]
+race("claim", key)
+call(host, "wait", key, fail=True)
+call(host, "claim", key, fail=True)
+call(runner, "cancel", key, fail=True)
+call(runner, "status", key, "--claim", fail=True)
+call(runner, "status", key, CODEX_THREAD_ID=str(uuid.uuid4()), fail=True)
+call(runner, "status", "../" + env["CODEX_THREAD_ID"] + "/" + key, fail=True)
+call(runner, "after", "0", fail=True)
+call(runner, "after", "1s", "--then", "a" * 1025, fail=True)
+call(runner, "run", "--", fail=True)
+call(runner, "after", "1s", CODEX_THREAD_ID="", fail=True)
+print("PASS foreground timer, private follow-up, concurrent wait/claim, thread isolation")
+
+check_env = """import os,sys
+for key in ('TEST_PRIVATE', 'OPENAI_API_KEY', 'NODE_OPTIONS', 'PYTHONPATH',
+            'CODEX_APP_RUNTIME_CLI_PATH', 'CODEX_THREAD_ID', 'CODEX_HOME'):
+    assert key not in os.environ, key
+print('PRIVATE OUTPUT')
+sys.exit(7)
+"""
+p, failed, _ = start("run", "--", sys.executable, "-c", check_env)
+assert finish(p)["exit_code"] == 7
+assert Path(status(failed)["log"]).read_text().strip() == "PRIVATE OUTPUT"
+assert status(failed)["delivery"] == "local" and len(events()) == 1
+call(host, "wait", failed)
+assert len(events()) == 2 and "PRIVATE" not in events()[1]
+p, missing, _ = start("run", "--", "/nonexistent/stopwatch-test")
+assert finish(p)["state"] == "failed"
+assert status(missing)["exit_code"] is None
+call(host, "wait", missing, FAIL="1", fail=True)
+assert status(missing)["delivery"] == "uncertain"
+call(host, "wait", missing, fail=True)
+assert len(events()) == 3
+p, capped, _ = start("run", "--", sys.executable, "-c", "import sys;sys.stderr.write('x'*2200000)")
+assert finish(p)["exit_code"] == 0
+s = status(capped)
+assert s["log_truncated"] and Path(s["log"]).stat().st_size == 1024**2
+p, quiet, qdir = start("run", "--no-log", "--", sys.executable, "-c", "print('PRIVATE')")
+assert finish(p)["exit_code"] == 0
+assert "log" not in status(quiet) and not (qdir / "output.log").exists()
+print("PASS environment allowlist, no auto-send, exit 7, uncertain send, bounded and disabled logs")
+
+p, cancel_id, cd = start("after", "1h")
+watcher = sp.Popen([*host, "wait", cancel_id], cwd=project, env=env, stdout=sp.PIPE, stderr=sp.PIPE)
+call(runner, "cancel", cancel_id)
+assert finish(p)["state"] == "cancelled"
+watcher.communicate(timeout=5)
+assert watcher.returncode == 1 and (cd / "signal").stat().st_size == 0
+p, crashed, _ = start("after", "5m")
+p.kill()
+p.communicate(timeout=5)
+assert status(crashed)["state"] == "interrupted"
+call(host, "wait", crashed, fail=True)
+p, tree, td = start(
     "run",
-    "--then",
-    "SECRET",
     "--",
     sys.executable,
     "-c",
-    'print("SECRET");raise SystemExit(7)',
+    """import subprocess,time,sys
+subprocess.Popen([sys.executable, "-c", "import time,pathlib;time.sleep(1.6);pathlib.Path('marker').touch()"])
+print("ready",flush=True)
+time.sleep(12)""",
 )
-s = done(i)
-assert (
-    s["exit_code"] == 7
-    and s["delivery"] == "queued"
-    and Path(s["log"]).read_text().strip() == "SECRET"
-), s
-i = start("run", "--", "/does-not-exist")
-s = done(i)
-assert s["state"] == "failed" and s["delivery"] == "queued", s
-i = start("run", "--", "/usr/bin/true", FAIL="1")
-s = done(i)
-assert s["state"] == "succeeded" and s["delivery"] == "uncertain", s
-print(
-    "PASS timer, queue args, claim race, thread isolation, invalid input, exit 7, launch failure, uncertain",
-    flush=True,
-)
-t = start("after", "5m")
-sw("cancel", t)
-assert done(t)["state"] == "cancelled"
-i = start(
-    "run",
-    "--",
-    sys.executable,
-    "-c",
-    'import subprocess,time,sys; subprocess.Popen([sys.executable,"-c","import time,pathlib;time.sleep(1.3);pathlib.Path(\'marker\').touch()"],cwd=sys.argv[1]); print("ready",flush=True);time.sleep(8)',
-    str(root),
-)
-for _ in range(40):
-    log = Path(status(i)["log"])
-    if log.is_file() and "ready" in log.read_text():
+for _ in range(80):
+    if (td / "output.log").exists() and "ready" in (td / "output.log").read_text():
         break
     time.sleep(0.05)
-assert "ready" in Path(status(i)["log"]).read_text()
-sw("cancel", i)
-assert done(i)["state"] == "cancelled"
-time.sleep(1.1)
-assert not (root / "marker").exists()
-assert len((root / "events").read_text().splitlines()) == 4
-assert len(sw("status").splitlines()) == 6
-print("PASS early cancel, kill descendants, no duplicate or cancelled messages, list")
+assert "ready" in (td / "output.log").read_text()
+call(runner, "cancel", tree)
+assert finish(p)["state"] == "cancelled"
+time.sleep(1.8)
+assert not (project / "marker").exists()
+assert len(events()) == 3
+print("PASS early cancel, interrupted runner, kill descendants, no cancelled notifications")
 
+if os.name == "posix":
+    # Losing the terminal should unwind the POSIX process group, even if
+    # the job never received a separate cancellation request.
+    p, stopped, sd = start(
+        "run",
+        "--",
+        sys.executable,
+        "-c",
+        "import pathlib,time;print('ready',flush=True);time.sleep(1.4);pathlib.Path('late').touch()",
+    )
+    for _ in range(80):
+        if (sd / "output.log").exists() and "ready" in (sd / "output.log").read_text():
+            break
+        time.sleep(0.05)
+    assert "ready" in (sd / "output.log").read_text()
+    p.terminate()
+    assert finish(p)["state"] == "interrupted"
+    call(host, "wait", stopped, fail=True)
+    time.sleep(1.5)
+    assert not (project / "late").exists()
+    print("PASS POSIX terminal shutdown, child cleanup and suppression")
+
+# A hostile workspace cannot substitute another job's completion or program,
+# pass extra instructions, or create a trusted receipt by editing local state.
+other = str(uuid.uuid4())
+copy = project / ".stopwatch" / other / quiet
+shutil.copytree(qdir, copy)
+call(host, "wait", quiet, CODEX_THREAD_ID=other, fail=True)
+second_project = root / "another-project"
+shutil.copytree(qdir, second_project / ".stopwatch" / env["CODEX_THREAD_ID"] / quiet)
+assert (
+    sp.run(
+        [*host, "wait", quiet], cwd=second_project, env=env, capture_output=True, timeout=5
+    ).returncode
+    == 1
+)
+call(host, "wait", quiet, "--then", "unexpected", fail=True)
+call(host, "wait", "../" + quiet, fail=True)
+call(host, "run", quiet, fail=True)
+call(host, "wait", quiet, "--", sys.executable, fail=True)
+call(host, "claim", quiet, fail=True)
+call(real_host, "wait", quiet, fail=True)
+# A user-supplied executable outside the working directory is not a trusted CLI.
+fake_cli = root / ("codex.exe" if os.name == "nt" else "codex")
+fake_cli.write_text("untrusted placeholder")
+fake_cli.chmod(0o700)
+call(real_host, "wait", quiet, CODEX_APP_RUNTIME_CLI_PATH=str(fake_cli), fail=True)
+assert not (home / "stopwatch" / "notices" / env["CODEX_THREAD_ID"] / quiet).exists()
+proof = qdir / "signal"
+original = proof.read_bytes()
+for invalid in [b"", b"x" * 32, original + b"x", (d / "signal").read_bytes()]:
+    proof.write_bytes(invalid)
+    call(host, "wait", quiet, fail=True)
+proof.unlink()
+(qdir / "copy").write_bytes(original)
+try:
+    os.link(qdir / "copy", proof)
+except OSError:
+    pass
+else:
+    call(host, "wait", quiet, fail=True)
+    proof.unlink()
+if os.name != "nt":
+    proof.symlink_to(qdir / "copy")
+    call(host, "wait", quiet, fail=True)
+    proof.unlink()
+assert not (home / "stopwatch" / "notices" / env["CODEX_THREAD_ID"] / quiet).exists()
+assert len(events()) == 3
+proof.write_bytes(original)
+local = json.loads((qdir / "state.json").read_text(encoding="utf-8"))
+local.update(delivery="queued", claimed_by="forged", queue_id="forged")
+(qdir / "state.json").write_text(json.dumps(local), encoding="utf-8")
+observed = status(quiet)
+assert (
+    observed["delivery"] == "local" and "claimed_by" not in observed and "queue_id" not in observed
+)
+(qdir / "state.json").write_text("not json")
+call(host, "wait", quiet)
+assert len(events()) == 4 and quiet in events()[-1]
+print("PASS rejected malformed IDs, wrong threads, modified proofs, links and extra arguments")
+
+if os.name == "posix":
+    # Exercise real POSIX subprocess and stdio paths with a local CLI fixture.
+    # No Codex installation, credentials or network access are required.
+    package = home / "packages/standalone/current"
+    (package / "bin").mkdir(parents=True)
+    (package / "codex-package.json").write_text(
+        json.dumps({"layoutVersion": 1, "variant": "codex", "entrypoint": "bin/codex"})
+    )
+    exe = package / "bin/codex"
+    shutil.copyfile(Path(__file__).with_name("posix_cli_stub.py"), exe)
+    exe.chmod(0o700)
+    env["CODEX_THREAD_ID"] = str(uuid.uuid4())
+    env.pop("CODEX_APP_RUNTIME_CLI_PATH")
+    env.pop("PYTHONPATH")
+    p, key, _ = start("after", "0.1s")
+    assert finish(p)["state"] == "succeeded"
+    assert call(real_host, "wait", key)[0]["delivery"] == "queued"
+    assert call(real_host, "pending") == [{"pending": 1, "ids": [key]}]
+    result = call(real_host, "collect", key)
+    assert result[0]["id"] == key and result[0]["withdrawal"] == "deleted", result
+    assert not call(real_host, "pending")
+    call(real_host, "claim", key, fail=True)
+    print("PASS POSIX package discovery, CLI process, stdio collection and double-claim defense")
 tmp.cleanup()

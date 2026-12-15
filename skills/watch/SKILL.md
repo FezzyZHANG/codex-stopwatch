@@ -17,7 +17,7 @@ Apply alongside the task's own workflow. Honor explicit `$watch` requests. For a
 
 ## Establish the baseline
 
-Read the built-in clock (`clock__curr_time`) at the start. If unavailable, use the system clock (`date -u`). Keep the start time, a rough duration range, expected milestones and concrete completion criteria in the active task context only. Include verification in the estimate. If joining mid-task, use the first reliable observation as the start of the measured interval. Never reconstruct timing from chat logs.
+Read the built-in clock (`clock__curr_time`) at the start. If unavailable, use `Get-Date -AsUTC -Format o` in pwsh or `date -u` in a POSIX shell. Keep the start time, a rough duration range, expected milestones and concrete completion criteria in the active task context only. Include verification in the estimate. If joining mid-task, use the first reliable observation as the start of the measured interval. Never reconstruct timing from chat logs.
 
 ## Check progress
 
@@ -32,20 +32,38 @@ Use timing only for internal adjustments. Add no timing reports or self-check me
 
 ## Early pickup of Stopwatch results
 
-At an existing progress checkpoint, including just before finishing substantial work,
-check for local Stopwatch jobs in this thread. If the thread directory exists, load
-the installed stopwatch skill once and run the following from the active turn.
-Skip this step if Stopwatch is absent or while verifying a normal callback.
+At an existing progress checkpoint, including before finishing substantial
+work, check only when Stopwatch 2 is installed and this thread has a notice
+directory. Skip this step while verifying a normal callback. Use the
+read-only `pending` check in the normal sandbox. Never start a timer here.
+
+```powershell
+$root = $env:CODEX_HOME ?? (Join-Path $HOME '.codex')
+$notice = Join-Path $root 'skills/stopwatch/scripts/notice.py'
+if ($env:CODEX_THREAD_ID -and (Test-Path -LiteralPath $notice -PathType Leaf) -and
+    (Test-Path -LiteralPath (Join-Path $root "stopwatch/notices/$env:CODEX_THREAD_ID") -PathType Container)) {
+    py -3 -I -S -B $notice pending
+}
+```
 
 ```bash
-SW="$HOME/.codex/skills/stopwatch/scripts/stopwatch.py"
-if [ -n "$CODEX_THREAD_ID" ] && [ -d "$HOME/.codex/stopwatch/$CODEX_THREAD_ID" ] && [ -f "$SW" ]; then
-    python3 "$SW" collect
+root="${CODEX_HOME:-$HOME/.codex}"
+notice="$root/skills/stopwatch/scripts/notice.py"
+if [ -n "$CODEX_THREAD_ID" ] && [ -d "$root/stopwatch/notices/$CODEX_THREAD_ID" ] && [ -f "$notice" ]; then
+    python3 -I -S -B "$notice" pending
 fi
 ```
 
-No output means no work. For each returned job, handle its verified result once
-in this turn under the original authorization, respecting newer instructions.
-It is already claimed. Never call --claim again for it. Process any records
-printed even if a later RPC failed. If the queue cannot be checked, leave
-unclaimed work to normal callbacks. Don't wait, poll, or start another timer.
+If the Windows launcher is unavailable, substitute a trusted `python.exe`
+for `py -3`. No output means there is nothing to do. `pending` lists IDs for
+this thread and working directory. Match them to the original trusted launch
+receipts. Only for jobs you can handle now, load Stopwatch and use the installed
+`notice.py collect ID [ID ...]` once, following its permission guidance.
+Pass the matched IDs literally. Leave unknown jobs to normal delivery when the
+original task, directory or required permission is unavailable. Never elevate
+the project runner.
+
+For each returned ID, get `status ID` through the sandboxed runner in the
+original working directory. Handle it once under the original authorization,
+respecting newer instructions. Process records printed before any later error.
+Never claim a collected ID again, resubmit a job or poll for completion.
