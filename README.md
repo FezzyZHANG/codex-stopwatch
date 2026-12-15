@@ -8,10 +8,24 @@
 
 Stopwatch connects a one-time event to the work you were doing in local Codex. The original thread already has your diff, decisions and constraints. A local process waits for the command to exit or the timer to expire. The model spends no turns asking “is it done yet?” and you don't need to come back to ask.
 
-| When the job finishes | What happens in the original thread |
-| --- | --- |
-| Codex is still working | **Watch** can pick up the result at a progress check and withdraw the matching notice. Codex can use the result in this turn. |
-| The turn has ended | **Stopwatch** queues a completion notice. When Codex consumes it, the next turn claims the job and checks the result in the original directory. |
+**Still working? Watch can pick up both results in the same turn.**
+
+```text
+Agent  ├─────────── Active turn ────────────┬── Analyze C + D ──┤
+C      ├───── 10s ─────┤────── queued ──────┤
+D      ├───────── 15s ─────────┤── queued ──┘
+```
+
+In a local test, C failed after 10 seconds and D after 15. Both notices waited in the queue. At the next checkpoint, Watch collected both results and withdrew the notices within that same turn.
+
+**Already finished the turn? The same conversation can continue later.**
+
+```text
+Agent  ├── Turn 1 ──┤........ idle .........┬─ Turn 2: analyze ─┤
+C      ├───── 10s ─────┤────── queued ──────┘
+```
+
+The terminal keeps running while the model is idle. When Codex consumes the notice, it can inspect the failure in the original working directory. The dotted span varies with queue timing.
 
 A native background terminal runs commands in parallel. The native queue delivers a message. Stopwatch links the two with a job ID and a verifiable completion signal. For a recurring check such as a nightly build review, use Codex Automations.
 
