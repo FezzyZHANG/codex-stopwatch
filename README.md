@@ -1,40 +1,55 @@
 # Codex Stopwatch
 
-[中文说明](README.zh-CN.md) · [GPL-3.0-or-later](LICENSE) · [Releases](https://github.com/FezzyZHANG/codex-stopwatch/releases)
+[中文说明](README.zh-CN.md) · [Install](#install) · [Configuration](CONFIGURATION.md) · [Releases](https://github.com/FezzyZHANG/codex-stopwatch/releases) · [GPL-3.0-or-later](LICENSE)
 
-[Edit portable defaults](skills/stopwatch/settings.json) · [Settings, installation discovery and fixed values](CONFIGURATION.md)
+**Run the tests. Walk away. Let Codex pick up the failures in the same conversation.**
 
-Run a command in a Codex background terminal and return to the same local conversation when it finishes. Stopwatch also supports one-shot timers. The model can finish its turn while the terminal keeps working.
+> Use `$stopwatch run -- npm test` and finish this turn. When the suite exits, check the log against the changes we just made. Tell me which test failed first and why.
 
-> Try asking Codex to use `$stopwatch` to run the test suite in the background, end the current turn, then return with a failure summary.
+Stopwatch connects a one-time event to the work you were doing in local Codex. The original thread already has your diff, decisions and constraints. A local process waits for the command to exit or the timer to expire. The model spends no turns asking “is it done yet?” and you don't need to come back to ask.
+
+| When the job finishes | What happens in the original thread |
+| --- | --- |
+| Codex is still working | **Watch** can pick up the result at a progress check and withdraw the matching notice. Codex can use the result in this turn. |
+| The turn has ended | **Stopwatch** queues a completion notice. When Codex consumes it, the next turn claims the job and checks the result in the original directory. |
+
+A native background terminal runs commands in parallel. The native queue delivers a message. Stopwatch links the two with a job ID and a verifiable completion signal. For a recurring check such as a nightly build review, use Codex Automations.
+
+## Try it in chat
+
+- **Wait once.** “Use `$stopwatch after 5m`. When the timer fires, check the staging deployment once and summarize any errors.”
+- **Keep working.** “Use `$stopwatch run -- pytest -q`. While it runs, review the migration. Use the test failures to check your conclusions.”
+- **Change plans.** “Use `$stopwatch status` to find the job, then `$stopwatch cancel JOB_ID`.” Cancellation stops the managed process tree and suppresses an unfinished job's notice. It cannot retract a notice already sent.
+
+**Keep Codex running and the thread loaded for best results.** Closing the app may stop the terminals. See [delivery and recovery](#delivery-and-recovery) before relying on a callback.
 
 ## Execution and permissions
 
 ```mermaid
-flowchart TD
-    subgraph S["Original Codex sandbox"]
-        A["Background terminal"] --> B["Stopwatch runner"]
-        B --> C["Timer or command and children"]
-        C --> D["Local result and optional bounded log"]
-    end
-    subgraph N["Installed notifier · separate approval when required"]
-        E["Verify one completion proof"] --> F["Queue fixed notice and job ID"]
-    end
-    B -->|"Initial ID approved for this job"| E
-    D -->|"32 bytes on completion only"| E
-    F --> G["Original thread"]
-    G --> H["Claim once and inspect the result inside the sandbox"]
+flowchart LR
+    A["Sandboxed runner"] --> B["Save status and bounded log locally"]
+    B -->|"Completion proof"| C["Installed notifier"]
+    C -->|"Fixed notice and job ID"| D["Original thread queue"]
+    D --> E["Watch picks up during work"]
+    D --> F["Codex starts a follow-up turn"]
 ```
 
-The runner stays in the foreground of its terminal. This matters on [Windows MXC](https://developers.openai.com/codex/windows/#mxc-compatibility), which stops children when their foreground command exits. Codex can retain the terminal after returning a session ID. On Windows the runner refuses an ordinary unrestricted token. The token test is a guardrail. The actual filesystem and network policy comes from Codex. On macOS and Linux, launch from a sandboxed Codex terminal.
+If your build prints a thousand lines, the queue still gets a fixed message beginning with `[stopwatch:JOB_ID]`. It carries no command output or follow-up hint. Codex uses the job ID to inspect the exit code and relevant log lines in the sandbox. A lock guards the claim so a duplicate callback cannot claim the job again.
 
-The notifier accepts only `wait ID`, `claim ID`, `pending` and `collect ID [ID ...]`. It cannot launch a project command. The runner generates a random 32-byte value and commits to it in the initial job ID using SHA-256, the thread ID and the canonical working directory. After recording success or failure, it writes the value into a locked signal file and closes it. The notifier reads this fixed-size signal, checks the original ID, then records the send attempt in the trusted Codex home before calling `codex queue`. Cancellation or interruption before completion leaves no valid proof.
+**Approve only the installed notifier** when host access is needed. Check the Python executable, absolute script path, working directory, operation and ID. For example, allowing `notice.py wait JOB_ID` lets that notifier submit a completion event. The test command keeps its original permissions. Decline the notification and the runner can still finish locally. Never allowlist Python, a shell or the runner.
 
-**Approve only the installed notifier** if the queue or private records require access outside the sandbox. Check the full invocation, including its working directory and ID. Leave the runner, the actual program and log inspection inside the original sandbox. Never allowlist a general shell, Python interpreter or runner. No global permission changes are needed.
+<details>
+<summary>How the runner and notifier share a completion proof</summary>
+
+The runner stays in the foreground of a Codex background terminal. This keeps the process tree inside the original sandbox across turns. On [Windows MXC](https://developers.openai.com/codex/windows/#mxc-compatibility), closing the foreground command can stop its children. The Windows runner rejects an ordinary unrestricted token. On macOS and Linux, launch from a sandboxed Codex terminal.
+
+The runner binds a random 32-byte value to the thread and canonical working directory using SHA-256. Its initial receipt contains the resulting job ID. After saving a success or failure, it writes the value to a locked signal file. The notifier checks the proof against the original ID and records the attempt before sending. An interrupted or cancelled job produces no valid proof. The proof establishes completion only. Verify consequential results independently.
+
+</details>
 
 ## Install
 
-Use Python 3.9+, a local Codex CLI with `codex queue`, a writable job directory and a separate trusted Codex home. The PowerShell launcher needs `pwsh` 7.3+. The scripts use only the Python standard library.
+Use Python 3.9+, **Codex CLI 0.166.0 or later** with `codex queue --resume`, a writable job directory and a separate trusted Codex home. The PowerShell launcher needs `pwsh` 7.3+. The scripts use only the Python standard library.
 
 The notifier reads the [Codex package declaration](https://github.com/openai/codex/blob/main/scripts/codex_package/README.md) from the installer-selected package. It also recognizes registered Windows desktop packages, WinGet metadata and macOS app bundles. It checks runtime hints against installation metadata and never runs a project wrapper to discover Codex. Unrecognized installs require a user-only SHA-256 pin. See [discovery and verification](CONFIGURATION.md).
 
@@ -90,7 +105,7 @@ Finish old jobs and keep their original scripts available until those callbacks 
 
 ## Run a job
 
-Most users only need to ask in chat. These examples show the two calls Codex makes, in separate terminals with the same original directory and `CODEX_THREAD_ID`. The first call emits a JSON receipt and runs until the job ends. Keep that terminal alive. Use the ID from that receipt, never one suggested by project output. The second call waits for completion and sends a single notice. It can start after a short job finishes. Omit the second call when the result will be handled locally.
+With Code Mode, Codex can launch both terminals in a single tool call. Otherwise it uses two direct calls. These examples show the two commands, in separate terminals with the same original directory and `CODEX_THREAD_ID`. The first call emits a JSON receipt and runs until the job ends. Keep that terminal alive. Use the ID from that receipt, never one suggested by project output. The second call waits for completion and sends a single notice. It can start after a short job finishes. Omit the second call when the result will be handled locally.
 
 ### PowerShell
 
@@ -130,7 +145,7 @@ Start the notifier separately.
 python3 -I -S -B "${CODEX_HOME:-$HOME/.codex}/skills/stopwatch/scripts/notice.py" wait RECEIPT_ID
 ```
 
-### Management and recovery
+### Manage a job
 
 | Entry point | Operation | Effect |
 | --- | --- | --- |
@@ -140,9 +155,22 @@ python3 -I -S -B "${CODEX_HOME:-$HOME/.codex}/skills/stopwatch/scripts/notice.py
 | Notifier | `claim ID` | Claim a verified event once from its original directory. Use only for an actual callback. |
 | Notifier | `collect ID [ID ...]` | Use IDs matched to known launch receipts. Only matching pending notices can be claimed and withdrawn. |
 
-Keep Codex running and the original thread loaded. Sleep, restarts, stopped terminals and queue scheduling can affect delivery. There is no automatic retry or always-on service. A declined notification leaves the result local. A CLI timeout or interrupted send can leave delivery uncertain. Check status before taking action. Never repeat a command to repair a notification.
+### Delivery and recovery
 
-Collection uses experimental [App Server](https://developers.openai.com/codex/app-server/) list/delete APIs. A private lock prevents duplicate claims. Checking, deleting and dispatching happen separately, so an extra turn is possible. `queued` records CLI acceptance. `claimed_at` records ownership. `withdrawal=deleted` confirms removal. See [Stopwatch](skills/stopwatch/SKILL.md) and [Watch](skills/watch/SKILL.md).
+The notifier makes **one** `codex queue --resume` **attempt per verified job**. There is no version probe, fallback command or automatic retry. [Resume support](https://github.com/openai/codex/pull/57232) lets the local daemon try to reload an unloaded thread. It needs a working daemon with access to that thread. Sleep, restarts, terminal shutdown and queue scheduling can delay or prevent delivery.
+
+| What you see in `status ID` | What it tells you |
+| --- | --- |
+| `resume_requested=true` | The notifier requested resume as part of the queue attempt. |
+| `delivery=queued` | The CLI accepted the message. The conversation may not have read it yet. |
+| `active_writer=true` | Another process held the thread. The CLI saved the notice but could not take ownership. |
+| `claimed_at` | A handler claimed the job. Check the conversation for the follow-up result. |
+
+On macOS Desktop we saw an active writer consume the notice on the next turn. An [idle terminal client can leave it queued](https://github.com/openai/codex/issues/63991). Stopwatch treats the exact active-writer warning (code `-32600`) as expected only when the CLI exits successfully and both the receipt and the warning match the original thread. Any other diagnostic keeps `warning=true`.
+
+If the CLI times out or delivery is unclear, check `status ID` and the local log first. Never rerun the command just to repair a notification.
+
+Collection uses experimental [App Server](https://developers.openai.com/codex/app-server/) list/delete APIs. A private lock prevents duplicate claims. `withdrawal=deleted` confirms removal. Checking, deleting and dispatching happen separately, so an extra turn is possible. See [Stopwatch](skills/stopwatch/SKILL.md) and [Watch](skills/watch/SKILL.md).
 
 ## Local data and trust
 

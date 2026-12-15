@@ -1,42 +1,55 @@
 # Codex Stopwatch
 
-[English](README.md) · [GPL-3.0-or-later](LICENSE)
+[English](README.md) · [安装和升级](#安装和升级) · [配置说明](CONFIGURATION.md) · [发布版本](https://github.com/FezzyZHANG/codex-stopwatch/releases) · [GPL-3.0-or-later](LICENSE)
 
-[编辑仓库默认配置](skills/stopwatch/settings.json) · [个人设置、安装识别和硬编码清单](CONFIGURATION.md)
+**跑完整套测试，你先去做别的。等测试结束，让 Codex 回到这段对话定位失败原因。**
 
-让耗时命令留在 Codex 原沙箱里执行，完成后回到原会话。也支持一次性倒计时。等待期间可以结束当前轮次，无需模型轮询。
+> 用 `$stopwatch run -- npm test` 跑测试，启动后就结束本轮。等测试跑完，结合我们刚才改的代码，看看最先失败的是哪一项，为什么会失败。
 
-> 可以在对话中说「用 $stopwatch 在后台运行测试，本轮先结束。跑完后回到这里分析失败原因。」
+Stopwatch 把一次等待或命令执行的结果带回本地 Codex 的原会话。刚才讨论过的改动、取舍和约束都能接着用。等待交给本地进程，模型不用反复查询进度，你也不用回来再问一句「跑完了吗？」
+
+| 任务结束时 | 原会话如何接手 |
+| --- | --- |
+| Codex 还在工作 | **Watch** 可以在检查进度时提前领取结果，撤回对应的队列通知，在这一轮里继续分析。 |
+| 当前轮已经结束 | **Stopwatch** 向原会话投递完成通知。Codex 消费消息后，在新一轮领取任务，回到原目录核对结果。 |
+
+原生后台终端能并行跑命令，原生队列能投递消息。Stopwatch 用任务 ID 和可核验的完成信号把两步连起来。如果要每天早上检查昨晚的构建，用 Codex Automations 更合适。
+
+## 在聊天中试试
+
+- **等一次**　「用 `$stopwatch after 5m`，五分钟后检查一次预发布环境，告诉我部署有没有报错。」
+- **边跑边查**　「用 `$stopwatch run -- pytest -q` 跑测试。等结果时先审查迁移脚本，拿到失败日志后再核对你的判断。」
+- **中途取消**　「用 `$stopwatch status` 查任务，再用 `$stopwatch cancel 任务ID` 停掉它。」取消会请求终止受管进程树，阻止尚未完成的任务发出通知。已经发出的消息无法通过取消撤回。
+
+**建议保持 Codex 运行并让原会话保持加载。** 消息入队后可能需要等待。退出应用可能结束后台终端，详见[投递与恢复](#投递与恢复)。
 
 ## 任务和通知如何隔离
 
 ```mermaid
-flowchart TD
-    subgraph S["原 Codex 沙箱"]
-        A["Codex 后台终端"] --> B["运行入口 stopwatch.py"]
-        B --> C["计时器或项目命令及子进程"]
-        C --> D["本地结果和可选日志"]
-    end
-    subgraph N["已安装的通知入口 · 必要时单独审批"]
-        E["notice.py 校验完成凭证"] --> F["只投递固定通知和任务 ID"]
-    end
-    B -->|"启动回执中的任务 ID"| E
-    D -->|"完成后仅交付 32 字节校验值"| E
-    F --> G["原会话"]
-    G --> H["领取一次，在沙箱内核对结果"]
+flowchart LR
+    A["沙箱内运行任务"] --> B["本地保存状态和限长日志"]
+    B -->|"完成凭证"| C["已安装的通知器"]
+    C -->|"固定通知和任务 ID"| D["原会话队列"]
+    D --> E["Watch 在当前轮提前领取"]
+    D --> F["Codex 在新一轮接手"]
 ```
 
-[Windows MXC](https://developers.openai.com/codex/windows/#mxc-compatibility) 会在前台命令退出时结束剩余子进程。新版让运行脚本在终端前台保持运行。Codex 把这个终端放到后台后，当前轮可以结束，任务仍受原沙箱策略约束。
+即使测试输出了一千行，队列里也只会收到以 `[stopwatch:任务ID]` 开头的固定通知，不夹带日志或后续提示。Codex 凭 ID 在原沙箱中查看退出码和相关日志。领取时会加锁，同一任务只能成功领取一次。
 
-**项目命令始终使用原沙箱。** Windows 运行入口会拒绝普通的未受限宿主令牌。该检查可以防止误启动，实际的文件和网络限制由 Codex 执行。macOS 和 Linux 依赖调用方的沙箱。
+**需要沙箱外权限时，只批准已安装的通知器。** 核对 Python、脚本绝对路径、工作目录、操作和任务 ID。例如，允许 `notice.py wait 任务ID` 投递一次通知，测试命令仍然使用原来的权限。拒绝通知后，测试仍可在本地完成。不要放行整个 Python、PowerShell 或运行入口。
 
-**只有通知操作可能需要单独申请沙箱外权限。** 审批时核对可信 Python、已安装的 `notice.py` 路径、操作和任务 ID。不要放行整个 Python、PowerShell 或运行入口。通知权限不足时保留本地结果，不会自动用更高权限重跑任务。
+<details>
+<summary>完成凭证如何工作</summary>
 
-运行入口先生成随机值，用它、原会话 ID 和工作目录计算 32 位十六进制任务 ID。命令结束或计时完成后，运行入口保存结果、写入 32 字节校验值并释放锁。通知入口只读取这个固定长度的信号，核对最初收到的任务 ID，在独立目录登记投递后调用 `codex queue`。取消或中断不会生成有效的完成信号。
+运行入口在 Codex 后台终端的前台执行，维持原有沙箱。[Windows MXC](https://developers.openai.com/codex/windows/#mxc-compatibility) 可能在前台命令退出时停止其子进程。Windows 运行入口会拒绝普通的未受限宿主令牌。macOS 和 Linux 依赖调用方的沙箱。
+
+运行入口用 SHA-256 把 32 字节随机值、会话 ID 和规范化的工作目录绑定成任务 ID。命令成功或失败后，它先保存结果，再将随机值写入加锁的信号文件。通知器核对最初的任务 ID，记录投递尝试后才调用队列。取消或中断不会产生有效凭证。凭证能证明运行入口已完成，具体结论仍需核查原始结果。
+
+</details>
 
 ## 安装和升级
 
-需要 Python 3.9+、支持 `codex queue` 的本地 CLI、可写的任务目录和独立的 Codex 主目录。Windows 使用 PowerShell 7.3+（`pwsh`）。Python 代码仅依赖标准库。
+需要 Python 3.9+、支持 `codex queue --resume` 的 **Codex CLI 0.166.0 或更高版本**、可写的任务目录和独立的 Codex 主目录。Windows 使用 PowerShell 7.3+（`pwsh`）。Python 代码仅依赖标准库。
 
 按[安装步骤](README.md#install)检查源码并复制 `stopwatch` 和 `watch`。两个技能默认允许自动选择，无需更改全局权限。通知入口只从用户安装位置运行。它会读取安装器当前选中的 [Codex 包声明](https://github.com/openai/codex/blob/main/scripts/codex_package/README.md)，或核对系统登记和应用清单。无法识别时停止投递，不会执行项目里的同名程序。
 
@@ -44,24 +57,11 @@ flowchart TD
 
 维护者可直接修改 [`skills/stopwatch/settings.json`](skills/stopwatch/settings.json)，然后运行 `py -3 -I -S -B skills/stopwatch/scripts/settings.py check`。只改一台机器时，请在用户目录使用[个人覆盖配置](CONFIGURATION.md)，不要把本机路径或程序哈希提交到仓库。已安装的 `settings.py locate` 可以查看实际 CLI 及定位依据，不会执行它。
 
-**从 1.x 升级时**，先让旧任务结束并处理完原回调，再将旧版移到技能目录外备份，同时更新两个技能。2.0 改变了脚本接口、任务 ID 和状态目录，不会自动领取或重投旧版 12 位 ID 的回调。请撤销旧版为运行入口配置的宽泛授权。
-
-## 在聊天中使用
-
-| 示例 | 用途 |
-| --- | --- |
-| `$stopwatch after 45s` | 计时结束后尝试唤醒原会话 |
-| `$stopwatch run -- npm test` | 后台执行测试，命令成功或失败都可以通知 |
-| `$stopwatch run --no-log -- npm test` | 不保存命令输出 |
-| `$stopwatch status` | 查看当前目录和当前会话的任务 |
-| `$stopwatch cancel 任务ID` | 请求取消受管进程树 |
-| `$stopwatch collect` | 提前领取队列中匹配的结果，并尝试撤回对应通知 |
-
-`$watch` 在多步骤工作中检查时间和进度。原会话仍在工作时，它可以在自然检查点提前领取结果。
+**从 1.x 升级时**，先让旧任务结束并处理完原回调，再将旧版移到技能目录外备份，同时更新两个技能。2.x 改变了脚本接口、任务 ID 和状态目录，不会自动领取或重投旧版 12 位 ID 的回调。请撤销旧版为运行入口配置的宽泛授权。
 
 ## PowerShell 调用示例
 
-通常只需在聊天里提出请求。以下展示 Codex 在同一会话、同一工作目录中分两次调用脚本的方式。
+通常只需在聊天里提出请求。有 Code Mode 时，Codex 可以在一次工具调用里启动两个独立终端，否则分两次调用。两个终端使用同一会话和工作目录。macOS 和 Linux 见 [Shell 示例](README.md#run-a-job)。
 
 **第一步，在原沙箱里运行。** 选择一条任务命令。收到 `started` 后保留这个终端。不要用 `Start-Process` 分离它。普通参数分开传递，管道和 cmdlet 显式调用 `pwsh`。批处理入口仅接受简单参数。
 
@@ -83,12 +83,26 @@ py -3 -I -S -B $notice wait 'RECEIPT_ID'
 
 查询和取消使用沙箱内的 `stopwatch.ps1 status ID` 和 `stopwatch.ps1 cancel ID`。收到回调后，在原目录使用 `notice.py claim ID`。`notice.py pending` 只读列出当前会话、当前目录的候选 ID。与原始回执核对后，用 `notice.py collect ID [ID ...]` 领取指定任务，并尝试撤回仍在队列中、原文匹配的通知。无法对应原任务的 ID 留给正常回调。领取后回到沙箱核对任务结果。详见 [Stopwatch](skills/stopwatch/SKILL.md) 和 [Watch](skills/watch/SKILL.md)。
 
+## 投递与恢复
+
+每个通过校验的任务只调用一次 `codex queue --resume`。通知器不探测版本，不回退到旧命令，失败或结果不明时也不重发。原会话已卸载时，[恢复操作](https://github.com/openai/codex/pull/57232)依赖能访问该会话的本地守护进程。休眠、重启、终端回收和队列调度都可能影响投递，退出应用后无法保证收到消息。
+
+| `status ID` 字段 | 含义 |
+| --- | --- |
+| `resume_requested=true` | 此次投递请求了恢复会话。 |
+| `delivery=queued` | CLI 已接受消息，原会话可能还没有读取。 |
+| `active_writer=true` | 消息已入队，另一个进程持有会话写入权，守护进程未能接管。 |
+| `claimed_at` | 任务已被领取，后续分析是否完成请看原会话。 |
+
+在 macOS 桌面端实测中，原进程在下一轮消费了通知。[空闲的终端客户端](https://github.com/openai/codex/issues/63991)则可能让消息继续排队。只有 CLI 成功退出、入队回执和写入权冲突警告都精确匹配原会话时，通知器才将这条 `-32600` 警告视为预期情况。有其他诊断信息时仍保留 `warning=true`。
+
+如果投递超时或结果不明，先查 `status ID` 和本地日志，不要为了补一条通知重跑任务。提前领取使用实验性队列接口，`withdrawal=deleted` 表示消息已撤回。队列核对、撤回和分发可能同时发生，偶尔仍会多出一轮，领取锁会阻止重复领取。
+
 ## 本地数据与使用边界
 
 - 子进程仅继承程序查找、系统目录、语言、用户主目录和临时文件等必要环境变量。原沙箱仍可能允许读取某些本地文件。不要传入密钥。
 - 默认在任务目录下的 `.stopwatch/<会话>/<任务>/` 保存状态、完成信号及最多 1 MiB 的标准输出和错误输出。可用 `--no-log` 关闭日志。该目录自带 `.gitignore`，但项目代码和同步工具仍可能访问它。`--then` 提示仅在 `status ID --show-then` 时显示。
 - 独立投递记录保存在 `$CODEX_HOME/stopwatch/notices/`，主目录默认为 `~/.codex`。校验值只证明对应的运行入口已完成。状态、日志、退出码及提示都应按不可信数据处理。回调不会增加任务授权。
-- 保持 Codex 运行且原会话已加载。休眠、重启、终端回收和队列调度会影响时效。`queued` 表示 CLI 已接受，`claimed_at` 表示已领取。投递结果不明确时先查状态，避免重复执行。队列匹配、撤回和分发之间可能存在时间差，重复回调会被领取锁拦截。
 
 ## 跨平台维护
 
