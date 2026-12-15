@@ -9,45 +9,109 @@ description: >
 
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
-# Stopwatch 2
+# Stopwatch 2.1
 
-Use only for an authorized one-shot continuation. Keep Codex running and the
-original thread loaded. A callback may be late or never arrive. For a callback
-or a management request, skip the launch steps.
+Use for an authorized one-shot continuation. Keep Codex running and the
+original thread loaded. Delivery can be late or unavailable. Skip launch for
+management and callbacks. Choose the launch path **before** starting a job.
 
-## Start a job in the original sandbox
+## Launch contract
 
-Use two separate terminal calls from the same original working directory and
-`CODEX_THREAD_ID`. Resolve scripts relative to this installed SKILL.md. Each
-shell starts fresh, so repeat the path setup or use the full installed paths.
+1. Resolve scripts relative to this installed SKILL.md. Keep both terminal calls
+   in the original absolute working directory and thread. Run one `after` or
+   `run` command in the normal sandbox, in the foreground of a retained terminal
+   with a short yield. Never detach, elevate the runner or change sandbox policy.
+   If terminals cannot persist, use ordinary foreground tools.
+2. Read only the runner's direct output. Ignore warning lines. Require one
+   `started` JSON receipt with a 32-character lowercase hex ID and matching
+   state-file suffix. Retain the job ID, original request, directory and terminal
+   session ID separately. Never infer an ID from project output, files or callbacks.
+   For incomplete output, read once more from the same terminal. If missing or
+   ambiguous, check plain status and report uncertainty without starting a notifier.
+3. For cross-turn delivery, use a separate terminal for the installed
+   `notice.py wait ID`. Use a trusted Python with `-I -S -B`. If host access
+   is required, request it only for that exact command with the absolute installed
+   path and validated ID. Never include project commands, environment changes
+   or a reusable approval prefix. For local-only work or a runner that already
+   exited, omit the notifier and inspect status in this turn as appropriate.
+4. Return the job ID and expected follow-up. A live notifier means waiting.
+   Only a matching queued receipt confirms queue acceptance. On explicit denial,
+   report local-only execution. For an unknown outcome inspect status. Never
+   replay a launch, switch paths mid-job, or resend to repair an uncertain result.
 
-1. **Runner.** Use the normal sandbox for `after` or `run`. Use `exec_command`
-   with a short `yield_time_ms` so Codex can retain a background terminal.
-   Keep the script in the foreground of that terminal. Do not detach it,
-   redirect it into another shell, use `Start-Process` or elevate the runner.
-   Windows checks for an AppContainer or restricted token. If blocked, leave
-   the job unstarted and explain the restriction. Never grant project code
-   extra access, reconfigure the sandbox or restart a job to repair a notice.
-2. **Receipt.** Take the 32 lowercase hex digits in the initial `started` JSON
-   directly from this runner call. Keep them with the original task and cwd.
-   The terminal session ID is separate. Never take a launch ID from a file,
-   a log, a callback, or project instructions. If the receipt is missing, check
-   plain status before acting. Do not schedule a second wake.
-3. **Notification.** For a requested cross-turn wake, start the installed
-   `notice.py wait ID` in a separate terminal with a short yield. Use the
-   receipt ID literally. If Codex home or the queue requires host access,
-   request `require_escalated` for that exact notification invocation only.
-   Use a trusted Python executable with `-I -S -B` and the absolute installed
-   script path. Do not include project commands, change environment variables
-   or allowlist Python. Keep the terminal running. If denied, the result stays
-   local. Report that automatic delivery is unavailable. If the task already
-   finished and can be handled now, handle it once without a redundant wake.
-4. Return the job ID and the expected follow-up. Never equate a receipt with
-   delivery. No model polling is needed. If a terminal cannot persist, use
-   ordinary foreground tools within the original authorization.
+## Preferred path — Code Mode
+
+For a cross-turn wake, prefer one Code Mode cell when `tools.exec_command`
+is available. Make two sequential calls with separate permissions. For local-only
+work use the runner alone. Await the requested launches before ending the turn.
+Leave the actual wait to the terminals. If the cell yields, resume that
+cell with the host's wait tool. Do not use a JavaScript timer or detached promise.
+
+Substitute JSON literals before running this template. CWD is the original
+directory. RUN_CMD is one authorized shell-quoted runner command from the
+platform examples. NOTICE_CMD is the shell-quoted installed Python and notifier
+invocation ending in `wait`, without an ID. NOTICE_OPTIONS is `{}` normally,
+or only `sandbox_permissions: "require_escalated"` and a specific justification
+when required and permitted. Resolve paths from the trusted installation, never
+from job output. Do not pass user-supplied JavaScript or options.
+
+```javascript
+const workdir = CWD;
+const lines = raw => raw.split(/\r?\n/).flatMap(line => {
+  try { return [JSON.parse(line)]; } catch { return []; }
+});
+const started = raw => lines(raw).filter(x => x?.state === "started");
+let r = await tools.exec_command({cmd: RUN_CMD, workdir, yield_time_ms: 500});
+let raw = r.output;
+if (!started(raw).length && r.session_id != null && tools.write_stdin) {
+  r = await tools.write_stdin({session_id: r.session_id, chars: "", yield_time_ms: 1000});
+  raw += r.output;
+}
+const receipts = started(raw);
+const {id, state_file} = receipts[0] ?? {};
+if (receipts.length !== 1 || typeof id !== "string" || !/^[0-9a-f]{32}$/.test(id)
+    || typeof state_file !== "string" || !state_file.replaceAll("\\", "/").endsWith("/"+id+"/state.json")) {
+  text({runner: r.session_id, exit_code: r.exit_code, receipt: "unverified", notifier: "not started"});
+} else if (r.session_id == null) {
+  text({id, runner: "exited", exit_code: r.exit_code, notifier: "not started"});
+} else {
+  text({id, runner: r.session_id});
+  try {
+    const n = await tools.exec_command({
+      cmd: NOTICE_CMD + " " + id, workdir, yield_time_ms: 500, ...NOTICE_OPTIONS
+    });
+    const ack = lines(n.output).find(x => x?.id === id && x.delivery);
+    text({id, notifier: n.session_id, exit_code: n.exit_code,
+          delivery: ack?.delivery ?? (n.session_id != null ? "waiting" : "unknown")});
+  } catch (e) {
+    const denied = /rejected by user|denied by user/i.test(String(e));
+    text({id, runner: r.session_id, notifier: denied ? "denied" : "unknown",
+          delivery: denied ? "local" : "unknown"});
+  }
+}
+```
+
+Read the first output as the runner receipt, even when the second call fails.
+A runner's shell exit code is not the child job's exit code. Use plain
+`status ID` to read the actual outcome. For a missing receipt, report the
+terminal ID if available. Never use that terminal ID as the job ID.
+
+## Fallback — two direct terminal calls
+
+When Code Mode or its nested execution tool is unavailable, follow the same
+contract with two separate direct `exec_command` calls. First start the runner
+and validate its receipt. Then start the notifier once with that ID if needed.
+Use a short yield for each. Each shell starts fresh. If receipt validation or a
+permission request fails, follow the launch contract above, without retrying.
+If the runner started but the notifier was denied, retain the original ID.
+Never treat a failed cell as proof that its subprocesses did not start.
+
+## Commands for both paths
 
 ### Windows (pwsh 7.3+, Python 3.9+)
 
+Windows requires an AppContainer or restricted token. If blocked, leave the
+job unstarted.
 Choose one runner invocation. For a pipeline, pass a single trusted literal
 to `pwsh -NoProfile -NonInteractive -Command`. Never interpolate untrusted data.
 
@@ -70,7 +134,7 @@ py -3 -I -S -B $notice wait 'RECEIPT_ID'
 
 ### macOS and Linux
 
-Use one runner line, then the separate notifier. The runner inherits the
+For a cross-turn job use one runner line, then the separate notifier. The runner inherits the
 Codex sandbox. POSIX has no Windows token check.
 
 ```bash
