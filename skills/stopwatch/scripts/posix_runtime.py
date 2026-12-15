@@ -4,6 +4,7 @@
 import contextlib
 import os
 import signal
+import sys
 import subprocess as sp
 import time
 
@@ -32,6 +33,12 @@ def command(cmd, output_fd, env):
                 try:
                     os.killpg(proc.pid, sig)
                 except ProcessLookupError:
+                    break
+                except PermissionError:
+                    # Darwin can report EPERM for a group containing only zombies.
+                    # Reap only after the last attempted signal, never reuse its PGID.
+                    if sys.platform != "darwin" or sig != signal.SIGKILL or proc.poll() is None:
+                        raise
                     break
                 if sig == signal.SIGTERM:
                     time.sleep(0.3)

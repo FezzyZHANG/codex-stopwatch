@@ -158,7 +158,16 @@ app = base / "Apps" / "Renamed.app" / "Contents"
 mac = synthetic_exe(app / "Resources/codex")
 (app / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.openai.codex"}))
 assert mac_bundle(mac, [base / "Apps"]) and not mac_bundle(mac, [project])
+inner = app / "Resources/codex-cli/CodexCLI.app/Contents"
+nested = synthetic_exe(inner / "MacOS/codex")
+identifier = {"CFBundleIdentifier": "com.openai.codex.cli", "CFBundleExecutable": "codex"}
+for bad in ({"CFBundleIdentifier": "other"}, {"CFBundleExecutable": "other"}):
+    (inner / "Info.plist").write_bytes(plistlib.dumps(dict(identifier, **bad)))
+    assert not mac_bundle(nested, [base / "Apps"])
+(inner / "Info.plist").write_bytes(plistlib.dumps(identifier))
+assert mac_bundle(nested, [base / "Apps"]) and not mac_bundle(nested, [project])
 (app / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "other"}))
 assert not mac_bundle(mac, [base / "Apps"])
+assert not mac_bundle(nested, [base / "Apps"])
 print("PASS synthetic WinGet, MSIX block map and renamed macOS application bundle")
 tmp.cleanup()

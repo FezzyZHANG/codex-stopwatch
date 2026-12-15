@@ -116,11 +116,22 @@ def msix_declares(root, exe):
 
 def mac_bundle(exe, applications):
     """Use the bundle identity instead of an app display name."""
-    if not any(base in exe.parents for base in applications) or not exe.match(
-        "Contents/Resources/codex"
-    ):
+    if not any(base in exe.parents for base in applications):
         return False
-    contents = exe.parents[1]
+    if exe.match("Contents/Resources/codex"):
+        contents = exe.parents[1]
+    elif exe.match("Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"):
+        inner = exe.parents[1]
+        with (inner / "Info.plist").open("rb") as f:
+            bundle = plistlib.load(f)
+        if (
+            bundle.get("CFBundleIdentifier") != "com.openai.codex.cli"
+            or bundle.get("CFBundleExecutable") != exe.name
+        ):
+            return False
+        contents = inner.parents[3]
+    else:
+        return False
     if contents.parent.suffix != ".app":
         return False
     with (contents / "Info.plist").open("rb") as f:

@@ -16,7 +16,7 @@ from pathlib import Path
 from isolated import install, isolated_env
 
 tmp = tempfile.TemporaryDirectory(prefix="sw-")
-root = Path(tmp.name)
+root = Path(tmp.name).resolve()
 home, project = root / "client", root / "project"
 project.mkdir()
 scripts = install(home)

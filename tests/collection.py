@@ -24,7 +24,7 @@ assert not mxc or os.name == "nt", "The MXC test requires Windows"
 cli = shutil.which(os.environ.get("CODEX_APP_RUNTIME_CLI_PATH") or "codex")
 assert cli, "Codex CLI required"
 tmp = tempfile.TemporaryDirectory(prefix="sw-queue-")
-base = Path(tmp.name)
+base = Path(tmp.name).resolve()
 home, project = base / "client", base / "project"
 for p in [home, project, base / "outside"]:
     p.mkdir()
