@@ -77,6 +77,8 @@ flowchart LR
 
 按[安装步骤](README.md#install)检查源码并复制 `stopwatch` 和 `watch`。两个技能默认允许自动选择，无需更改全局权限。通知入口只从用户安装位置运行。它会读取安装器当前选中的 [Codex 包声明](https://github.com/openai/codex/blob/main/scripts/codex_package/README.md)，或核对系统登记和应用清单。无法识别时停止投递，不会执行项目里的同名程序。
 
+复制时请保留每个技能的完整目录，包括 `references/`。只需检查进度时，点名 `$watch` 即可。有匹配的任务回执时才需要[提前领取指南](skills/watch/references/pickup.md)。托管任务时，`$stopwatch` 按需读取[本地执行](skills/stopwatch/references/local.md)或[跨轮唤醒](skills/stopwatch/references/wake.md)指南。已有任务和配置分别见[任务管理](skills/stopwatch/references/manage.md)和[设置](skills/stopwatch/references/settings.md)。
+
 ### 配置入口
 
 维护者可直接修改 [`skills/stopwatch/settings.json`](skills/stopwatch/settings.json)，然后运行 `py -3 -I -S -B skills/stopwatch/scripts/settings.py check`。只改一台机器时，请在用户目录使用[个人覆盖配置](CONFIGURATION.md)，不要把本机路径或程序哈希提交到仓库。已安装的 `settings.py locate` 可以查看实际 CLI 及定位依据，不会执行它。

@@ -84,6 +84,8 @@ cd codex-stopwatch
 
 Review the files first. From the repository root, install both skills without replacing existing directories. If you already have either name, compare the files manually before upgrading.
 
+Copy each skill's entire directory, including `references/`. For progress checks alone, ask for `$watch`. Its [pickup guide](skills/watch/references/pickup.md) applies only to jobs with a matching receipt. For a managed job, `$stopwatch` selects the [local](skills/stopwatch/references/local.md) or [cross-turn](skills/stopwatch/references/wake.md) guide. Existing jobs and configuration have separate [management](skills/stopwatch/references/manage.md) and [settings](skills/stopwatch/references/settings.md) guides.
+
 ### Windows · PowerShell 7.3+
 
 ```powershell
